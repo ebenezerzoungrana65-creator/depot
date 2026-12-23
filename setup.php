@@ -38,10 +38,18 @@ try {
             category VARCHAR(30) NOT NULL,
             game_type VARCHAR(30) NOT NULL,
             content TEXT NOT NULL,
+            round_number INT UNSIGNED NOT NULL DEFAULT 1,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
             FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB
     ");
+    try {
+        $pdo->exec('ALTER TABLE game_rooms ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER content');
+    } catch (PDOException $e) {
+        if (strpos($e->getMessage(), 'Duplicate column') === false && strpos($e->getMessage(), 'already exists') === false) {
+            throw $e;
+        }
+    }
 
     $pdo->exec("
         CREATE TABLE IF NOT EXISTS invitations (
@@ -112,15 +120,39 @@ try {
             id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
             room_id INT UNSIGNED NOT NULL,
             user_id INT UNSIGNED NOT NULL,
+            round_number INT UNSIGNED NOT NULL DEFAULT 1,
             response_text TEXT NULL,
             voice_data MEDIUMBLOB NULL,
             mime_type VARCHAR(100) NULL,
             created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
             INDEX idx_room_created (room_id, created_at),
             FOREIGN KEY (room_id) REFERENCES game_rooms(id) ON DELETE CASCADE,
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         ) ENGINE=InnoDB
     ");
+    try {
+        $pdo->exec('ALTER TABLE game_responses ADD COLUMN round_number INT UNSIGNED NOT NULL DEFAULT 1 AFTER user_id');
+    } catch (PDOException $e) {
+        if (strpos($e->getMessage(), 'Duplicate column') === false && strpos($e->getMessage(), 'already exists') === false) {
+            throw $e;
+        }
+    }
+    try {
+        $pdo->exec('ALTER TABLE game_responses ADD COLUMN updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6) AFTER created_at');
+    } catch (PDOException $e) {
+        if (strpos($e->getMessage(), 'Duplicate column') === false && strpos($e->getMessage(), 'already exists') === false) {
+            throw $e;
+        }
+    }
+    $precisionQuery = $pdo->prepare(
+        'SELECT DATETIME_PRECISION FROM information_schema.COLUMNS
+         WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?'
+    );
+    $precisionQuery->execute(['game_responses', 'updated_at']);
+    if ((int)$precisionQuery->fetchColumn() < 6) {
+        $pdo->exec('ALTER TABLE game_responses MODIFY updated_at TIMESTAMP(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6)');
+    }
 
     $adminEmail = 'admin@playcouple.app';
     $admin = $pdo->prepare('SELECT id FROM users WHERE email = ?');

@@ -10,4 +10,8 @@ Application de jeux entre amis ou en couple, développée en PHP et MySQL.
 4. Ouvrez `http://localhost/depot/setup.php`. Le compte administrateur créé utilise l'adresse `admin@playcouple.app` et le mot de passe défini à l'étape 3.
 5. Ouvrez `http://localhost/depot/`.
 
+Dans un salon, chaque joueur peut lancer une nouvelle carte ou changer l'ambiance et le type de jeu. Les réponses texte et vocales peuvent être modifiées ou supprimées par leur auteur; les vocaux sont envoyés automatiquement à l'arrêt de l'enregistrement.
+
+Pour une installation déjà existante, ouvrez `setup.php` une fois afin d'ajouter les champs de manches et de modification des réponses.
+
 Ne déployez pas cette configuration WAMP par défaut sur un serveur public. Configurez des identifiants MySQL dédiés et protégez ou retirez `setup.php` après l'installation.

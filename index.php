@@ -211,6 +211,28 @@ try {
                                     <h2 id="sharedChallengeText">Chargement du défi…</h2>
                                     <p id="sharedChallengeMeta">Tout le monde répond à ce défi dans le salon.</p>
                                 </article>
+                                <div class="room-game-controls">
+                                    <button class="primary-button" id="nextRoomChallenge" type="button">Continuer avec une autre carte</button>
+                                    <button class="secondary-button" id="toggleRoomGameForm" type="button">Changer de jeu</button>
+                                </div>
+                                <form class="room-game-form hidden" id="roomGameForm">
+                                    <label>Ambiance
+                                        <select name="category" id="roomGameCategory">
+                                            <option value="amour">Amour</option>
+                                            <option value="amitié">Amitié</option>
+                                            <option value="fun">Amusement</option>
+                                            <option value="souvenirs">Souvenirs</option>
+                                        </select>
+                                    </label>
+                                    <label>Type de carte
+                                        <select name="type" id="roomGameType">
+                                            <option value="truth">Vérité</option>
+                                            <option value="dare">Action</option>
+                                        </select>
+                                    </label>
+                                    <button type="submit">Appliquer au salon</button>
+                                    <button class="room-game-cancel" id="cancelRoomGameForm" type="button">Annuler</button>
+                                </form>
                                 <section class="response-panel">
                                     <div class="response-heading"><div><span class="eyebrow">LE TOUR DE CHACUN</span><h3>Vos réponses</h3></div><span id="responseCount">0 réponse</span></div>
                                     <div class="response-feed" id="responseFeed"><p class="empty-inbox">Les réponses apparaîtront ici pour tout le monde.</p></div>
@@ -219,13 +241,12 @@ try {
                                         <button type="submit">Envoyer</button>
                                     </form>
                                     <div class="voice-response">
-                                        <div><strong>Ou répondez en vocal</strong><small id="recordingStatus">Enregistrement limité à 30 secondes.</small></div>
+                                        <div><strong>Ou répondez en vocal</strong><small id="recordingStatus">Le vocal est envoyé dès que vous arrêtez l’enregistrement (30 secondes maximum).</small></div>
                                         <div class="voice-controls">
                                             <button class="record-button" id="startRecording" type="button">● Enregistrer</button>
-                                            <button class="stop-record-button hidden" id="stopRecording" type="button">■ Arrêter</button>
-                                            <button class="send-voice-button hidden" id="sendVoice" type="button">Envoyer le vocal</button>
+                                            <button class="stop-record-button hidden" id="stopRecording" type="button">■ Terminer et envoyer</button>
+                                            <button class="cancel-record-button hidden" id="cancelRecording" type="button">Annuler</button>
                                         </div>
-                                        <audio id="voicePreview" class="voice-preview hidden" controls></audio>
                                     </div>
                                 </section>
                             </div>

@@ -304,6 +304,55 @@ if ($action === 'create-room') {
     json_response(['room_id' => $roomId, 'code' => $code]);
 }
 
+if ($action === 'next-room-challenge') {
+    $input = json_decode(file_get_contents('php://input'), true) ?: [];
+    $user = current_user($pdo);
+    if (!$user) {
+        json_response(['error' => 'Connexion requise'], 401);
+    }
+    $roomId = filter_var($input['room_id'] ?? null, FILTER_VALIDATE_INT);
+    if (!$roomId || !room_membership($pdo, (int)$roomId, (int)$user['id'])) {
+        json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
+    }
+    $roomQuery = $pdo->prepare('SELECT category, game_type FROM game_rooms WHERE id = ?');
+    $roomQuery->execute([$roomId]);
+    $room = $roomQuery->fetch();
+    if (!$room) {
+        json_response(['error' => 'Ce salon n’existe plus.'], 404);
+    }
+    $choices = game_cards()[$room['game_type']][$room['category']] ?? [];
+    if (!$choices) {
+        json_response(['error' => 'Le jeu actuel ne contient aucune carte.'], 409);
+    }
+    $content = $choices[array_rand($choices)];
+    $update = $pdo->prepare('UPDATE game_rooms SET content = ?, round_number = round_number + 1 WHERE id = ?');
+    $update->execute([$content, $roomId]);
+    json_response(['ok' => true]);
+}
+
+if ($action === 'change-room-game') {
+    $input = json_decode(file_get_contents('php://input'), true) ?: [];
+    $user = current_user($pdo);
+    if (!$user) {
+        json_response(['error' => 'Connexion requise'], 401);
+    }
+    $roomId = filter_var($input['room_id'] ?? null, FILTER_VALIDATE_INT);
+    $category = (string)($input['category'] ?? '');
+    $type = (string)($input['type'] ?? '');
+    $cards = game_cards();
+    if (!$roomId || !isset($cards[$type][$category])) {
+        json_response(['error' => 'Choisissez une ambiance et un type de carte valides.'], 422);
+    }
+    if (!room_membership($pdo, (int)$roomId, (int)$user['id'])) {
+        json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
+    }
+    $choices = $cards[$type][$category];
+    $content = $choices[array_rand($choices)];
+    $update = $pdo->prepare('UPDATE game_rooms SET category = ?, game_type = ?, content = ?, round_number = round_number + 1 WHERE id = ?');
+    $update->execute([$category, $type, $content, $roomId]);
+    json_response(['ok' => true]);
+}
+
 if ($action === 'invite-player') {
     $input = json_decode(file_get_contents('php://input'), true) ?: [];
     $user = current_user($pdo);
@@ -373,7 +422,7 @@ if ($action === 'get-room') {
     if (!$roomId || !room_membership($pdo, (int)$roomId, (int)$user['id'])) {
         json_response(['error' => 'Ce salon n’est pas accessible depuis votre compte.'], 403);
     }
-    $roomQuery = $pdo->prepare('SELECT id, code, category, game_type, content, created_at FROM game_rooms WHERE id = ?');
+    $roomQuery = $pdo->prepare('SELECT id, code, category, game_type, content, round_number, created_at FROM game_rooms WHERE id = ?');
     $roomQuery->execute([$roomId]);
     $room = $roomQuery->fetch();
     if (!$room) {
@@ -386,8 +435,8 @@ if ($action === 'get-room') {
     );
     $playersQuery->execute([$roomId]);
     $responsesQuery = $pdo->prepare(
-        'SELECT gr.id, gr.user_id, gr.response_text, gr.mime_type,
-                (gr.voice_data IS NOT NULL) AS has_voice, gr.created_at, u.name, u.avatar_color
+        'SELECT gr.id, gr.user_id, gr.round_number, gr.response_text, gr.mime_type,
+                (gr.voice_data IS NOT NULL) AS has_voice, gr.created_at, gr.updated_at, u.name, u.avatar_color
          FROM game_responses gr JOIN users u ON u.id = gr.user_id
          WHERE gr.room_id = ? ORDER BY gr.created_at, gr.id'
     );
@@ -409,20 +458,74 @@ if ($action === 'send-response') {
     if (!room_membership($pdo, (int)$roomId, (int)$user['id'])) {
         json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
     }
-    $stmt = $pdo->prepare('INSERT INTO game_responses (room_id, user_id, response_text) VALUES (?, ?, ?)');
-    $stmt->execute([$roomId, $user['id'], $message]);
+    $stmt = $pdo->prepare(
+        'INSERT INTO game_responses (room_id, user_id, round_number, response_text)
+         SELECT id, ?, round_number, ? FROM game_rooms WHERE id = ?'
+    );
+    $stmt->execute([$user['id'], $message, $roomId]);
     json_response(['ok' => true]);
 }
 
-if ($action === 'send-audio') {
+if ($action === 'update-response') {
+    $input = json_decode(file_get_contents('php://input'), true) ?: [];
+    $user = current_user($pdo);
+    if (!$user) {
+        json_response(['error' => 'Connexion requise'], 401);
+    }
+    $roomId = filter_var($input['room_id'] ?? null, FILTER_VALIDATE_INT);
+    $responseId = filter_var($input['response_id'] ?? null, FILTER_VALIDATE_INT);
+    $message = trim((string)($input['message'] ?? ''));
+    if (!$roomId || !$responseId || $message === '' || strlen($message) > 4000) {
+        json_response(['error' => 'Écrivez une réponse de 1 à 4000 caractères.'], 422);
+    }
+    if (!room_membership($pdo, (int)$roomId, (int)$user['id'])) {
+        json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
+    }
+    $owned = $pdo->prepare('SELECT id FROM game_responses WHERE id = ? AND room_id = ? AND user_id = ? AND voice_data IS NULL');
+    $owned->execute([$responseId, $roomId, $user['id']]);
+    if (!$owned->fetchColumn()) {
+        json_response(['error' => 'Cette réponse texte est introuvable ou ne vous appartient pas.'], 404);
+    }
+    $update = $pdo->prepare('UPDATE game_responses SET response_text = ? WHERE id = ? AND room_id = ? AND user_id = ?');
+    $update->execute([$message, $responseId, $roomId, $user['id']]);
+    json_response(['ok' => true]);
+}
+
+if ($action === 'delete-response') {
+    $input = json_decode(file_get_contents('php://input'), true) ?: [];
+    $user = current_user($pdo);
+    if (!$user) {
+        json_response(['error' => 'Connexion requise'], 401);
+    }
+    $roomId = filter_var($input['room_id'] ?? null, FILTER_VALIDATE_INT);
+    $responseId = filter_var($input['response_id'] ?? null, FILTER_VALIDATE_INT);
+    if (!$roomId || !$responseId) {
+        json_response(['error' => 'Réponse invalide.'], 422);
+    }
+    if (!room_membership($pdo, (int)$roomId, (int)$user['id'])) {
+        json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
+    }
+    $delete = $pdo->prepare('DELETE FROM game_responses WHERE id = ? AND room_id = ? AND user_id = ?');
+    $delete->execute([$responseId, $roomId, $user['id']]);
+    if ($delete->rowCount() !== 1) {
+        json_response(['error' => 'Cette réponse est introuvable ou ne vous appartient pas.'], 404);
+    }
+    json_response(['ok' => true]);
+}
+
+if ($action === 'send-audio' || $action === 'replace-audio') {
     $user = current_user($pdo);
     if (!$user) {
         json_response(['error' => 'Connexion requise'], 401);
     }
     $roomId = filter_var($_POST['room_id'] ?? null, FILTER_VALIDATE_INT);
+    $responseId = filter_var($_POST['response_id'] ?? null, FILTER_VALIDATE_INT);
     $file = $_FILES['voice'] ?? null;
     if (!$roomId || !$file || $file['error'] !== UPLOAD_ERR_OK || $file['size'] < 1 || $file['size'] > 2 * 1024 * 1024) {
         json_response(['error' => 'Le vocal doit durer moins de 30 secondes et faire moins de 2 Mo.'], 422);
+    }
+    if ($action === 'replace-audio' && !$responseId) {
+        json_response(['error' => 'Choisissez le vocal à remplacer.'], 422);
     }
     if (!room_membership($pdo, (int)$roomId, (int)$user['id'])) {
         json_response(['error' => 'Vous ne participez pas à ce salon.'], 403);
@@ -447,12 +550,30 @@ if ($action === 'send-audio') {
     if ($audio === false) {
         json_response(['error' => 'Impossible de lire le vocal envoyé.'], 500);
     }
-    $stmt = $pdo->prepare('INSERT INTO game_responses (room_id, user_id, voice_data, mime_type) VALUES (?, ?, ?, ?)');
-    $stmt->bindValue(1, $roomId, PDO::PARAM_INT);
-    $stmt->bindValue(2, (int)$user['id'], PDO::PARAM_INT);
-    $stmt->bindValue(3, $audio, PDO::PARAM_LOB);
-    $stmt->bindValue(4, $allowed[$detected], PDO::PARAM_STR);
-    $stmt->execute();
+    if ($action === 'replace-audio') {
+        $owned = $pdo->prepare('SELECT id FROM game_responses WHERE id = ? AND room_id = ? AND user_id = ? AND voice_data IS NOT NULL');
+        $owned->execute([$responseId, $roomId, $user['id']]);
+        if (!$owned->fetchColumn()) {
+            json_response(['error' => 'Ce vocal est introuvable ou ne vous appartient pas.'], 404);
+        }
+        $stmt = $pdo->prepare('UPDATE game_responses SET voice_data = ?, mime_type = ? WHERE id = ? AND room_id = ? AND user_id = ?');
+        $stmt->bindValue(1, $audio, PDO::PARAM_LOB);
+        $stmt->bindValue(2, $allowed[$detected], PDO::PARAM_STR);
+        $stmt->bindValue(3, $responseId, PDO::PARAM_INT);
+        $stmt->bindValue(4, $roomId, PDO::PARAM_INT);
+        $stmt->bindValue(5, (int)$user['id'], PDO::PARAM_INT);
+        $stmt->execute();
+    } else {
+        $stmt = $pdo->prepare(
+            'INSERT INTO game_responses (room_id, user_id, round_number, voice_data, mime_type)
+             SELECT id, ?, round_number, ?, ? FROM game_rooms WHERE id = ?'
+        );
+        $stmt->bindValue(1, (int)$user['id'], PDO::PARAM_INT);
+        $stmt->bindValue(2, $audio, PDO::PARAM_LOB);
+        $stmt->bindValue(3, $allowed[$detected], PDO::PARAM_STR);
+        $stmt->bindValue(4, $roomId, PDO::PARAM_INT);
+        $stmt->execute();
+    }
     json_response(['ok' => true]);
 }
 

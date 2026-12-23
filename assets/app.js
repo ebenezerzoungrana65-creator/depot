@@ -12,11 +12,16 @@ const state = {
     roomId: null,
     roomTimer: null,
     roomPollError: false,
+    roomRound: null,
+    responseSignature: null,
+    editingResponseId: null,
     recorder: null,
     voiceChunks: [],
     voiceBlob: null,
-    voicePreviewUrl: null,
     recordingTimeout: null,
+    voiceTargetResponseId: null,
+    voiceUploading: false,
+    discardVoice: false,
 };
 
 function toast(message) {
@@ -179,6 +184,9 @@ async function drawCard(type) {
         toast(error.message);
     } finally {
         setTimeout(() => card.classList.remove('drawing'), 280);
+        card.classList.remove('card-reveal');
+        void card.offsetWidth;
+        card.classList.add('card-reveal');
     }
 }
 
@@ -218,6 +226,9 @@ $('#leaveRoomView').addEventListener('click', () => {
     if (state.roomTimer) clearInterval(state.roomTimer);
     state.roomTimer = null;
     state.roomId = null;
+    state.roomRound = null;
+    state.responseSignature = null;
+    state.editingResponseId = null;
     $('#roomView').classList.add('hidden');
     $('#gamePicker').classList.remove('hidden');
     $('#pageTitle').textContent = 'Action ou vérité';
@@ -231,20 +242,20 @@ function stopVoiceCapture(discard = false) {
         state.recorder.stop();
     } else {
         state.recorder?.stream.getTracks().forEach(track => track.stop());
-        if (discard) resetVoiceDraft();
+        if (discard) {
+            state.discardVoice = false;
+            resetVoiceDraft();
+        }
     }
 }
 
 function resetVoiceDraft() {
     state.voiceBlob = null;
     state.voiceChunks = [];
-    if (state.voicePreviewUrl) URL.revokeObjectURL(state.voicePreviewUrl);
-    state.voicePreviewUrl = null;
-    $('#voicePreview').removeAttribute('src');
-    $('#voicePreview').classList.add('hidden');
-    $('#sendVoice').classList.add('hidden');
+    state.voiceTargetResponseId = null;
     $('#startRecording').classList.remove('hidden');
     $('#stopRecording').classList.add('hidden');
+    $('#cancelRecording').classList.add('hidden');
 }
 
 $('#copyRoomCode').addEventListener('click', async () => {
@@ -273,6 +284,47 @@ $('#textResponseForm').addEventListener('submit', async event => {
     }
 });
 
+$('#nextRoomChallenge').addEventListener('click', async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+        await postJson('next-room-challenge', { room_id: state.roomId });
+        await refreshRoom();
+    } catch (error) {
+        toast(error.message);
+    } finally {
+        button.disabled = false;
+    }
+});
+
+$('#toggleRoomGameForm').addEventListener('click', () => {
+    $('#roomGameForm').classList.toggle('hidden');
+});
+
+$('#cancelRoomGameForm').addEventListener('click', () => {
+    $('#roomGameForm').classList.add('hidden');
+});
+
+$('#roomGameForm').addEventListener('submit', async event => {
+    event.preventDefault();
+    const formElement = event.currentTarget;
+    const submit = $('button[type="submit"]', formElement);
+    submit.disabled = true;
+    try {
+        await postJson('change-room-game', {
+            room_id: state.roomId,
+            category: $('#roomGameCategory').value,
+            type: $('#roomGameType').value,
+        });
+        formElement.classList.add('hidden');
+        await refreshRoom();
+    } catch (error) {
+        toast(error.message);
+    } finally {
+        submit.disabled = false;
+    }
+});
+
 $('#roomInviteForm').addEventListener('submit', async event => {
     event.preventDefault();
     const formElement = event.currentTarget;
@@ -290,80 +342,109 @@ $('#roomInviteForm').addEventListener('submit', async event => {
     }
 });
 
-$('#startRecording').addEventListener('click', async () => {
+async function startVoiceRecording(responseId = null) {
+    if (state.voiceUploading || !state.roomId) return;
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
         toast('L’enregistrement vocal n’est pas disponible sur ce navigateur.');
         return;
     }
+    state.voiceTargetResponseId = responseId ? Number(responseId) : null;
     let stream;
     try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: true });
         state.voiceChunks = [];
         state.voiceBlob = null;
-        state.recorder = new MediaRecorder(stream);
-        state.recorder.addEventListener('dataavailable', event => {
+        const recorder = new MediaRecorder(stream);
+        state.recorder = recorder;
+        recorder.addEventListener('dataavailable', event => {
             if (event.data.size) state.voiceChunks.push(event.data);
         });
-        state.recorder.addEventListener('stop', () => {
+        recorder.addEventListener('stop', () => {
             stream.getTracks().forEach(track => track.stop());
+            state.recordingTimeout = null;
             if (state.discardVoice) {
                 state.discardVoice = false;
                 resetVoiceDraft();
                 return;
             }
-            const type = state.recorder.mimeType || 'audio/webm';
+            const type = recorder.mimeType || 'audio/webm';
             state.voiceBlob = new Blob(state.voiceChunks, { type });
-            if (state.voicePreviewUrl) URL.revokeObjectURL(state.voicePreviewUrl);
-            state.voicePreviewUrl = URL.createObjectURL(state.voiceBlob);
-            $('#voicePreview').src = state.voicePreviewUrl;
-            $('#voicePreview').classList.remove('hidden');
-            $('#sendVoice').classList.remove('hidden');
-            $('#startRecording').classList.remove('hidden');
             $('#stopRecording').classList.add('hidden');
-            $('#recordingStatus').textContent = 'Écoutez votre vocal avant de l’envoyer.';
+            $('#cancelRecording').classList.add('hidden');
+            $('#recordingStatus').textContent = 'Envoi du vocal…';
+            void uploadVoice(state.voiceBlob, state.voiceTargetResponseId);
         }, { once: true });
-        state.recorder.start();
+        recorder.start();
         $('#startRecording').classList.add('hidden');
-        $('#sendVoice').classList.add('hidden');
-        $('#voicePreview').classList.add('hidden');
         $('#stopRecording').classList.remove('hidden');
-        $('#recordingStatus').textContent = 'Enregistrement en cours…';
+        $('#cancelRecording').classList.remove('hidden');
+        $('#recordingStatus').textContent = state.voiceTargetResponseId
+            ? 'Enregistrez le nouveau vocal; il remplacera l’ancien à l’arrêt.'
+            : 'Enregistrement en cours… Arrêtez pour envoyer automatiquement.';
         state.recordingTimeout = setTimeout(() => {
-            if (state.recorder?.state === 'recording') state.recorder.stop();
-            toast('Enregistrement arrêté après 30 secondes.');
+            if (recorder.state === 'recording') {
+                recorder.stop();
+                toast('Enregistrement arrêté après 30 secondes.');
+            }
         }, 30000);
     } catch (error) {
         stream?.getTracks().forEach(track => track.stop());
-        toast('Autorisez l’accès au microphone pour enregistrer un vocal.');
+        resetVoiceDraft();
+        if (error.name === 'NotAllowedError' || error.name === 'SecurityError') {
+            toast('Autorisez l’accès au microphone pour enregistrer un vocal.');
+        } else {
+            toast(`Impossible de démarrer l’enregistrement : ${error.message || 'vérifiez votre microphone.'}`);
+        }
     }
-});
+}
+
+async function uploadVoice(blob, responseId = null) {
+    if (!blob || !state.roomId) {
+        resetVoiceDraft();
+        return;
+    }
+    if (blob.size > 2 * 1024 * 1024) {
+        $('#recordingStatus').textContent = 'Vocal trop volumineux. Enregistrez un message plus court.';
+        toast('Ce vocal dépasse la limite de 2 Mo. Enregistrez un message plus court.');
+        resetVoiceDraft();
+        return;
+    }
+    const form = new FormData();
+    form.append('room_id', String(state.roomId));
+    if (responseId) form.append('response_id', String(responseId));
+    form.append('voice', blob, 'reponse.webm');
+    state.voiceUploading = true;
+    let sent = false;
+    try {
+        await api(responseId ? 'replace-audio' : 'send-audio', { method: 'POST', body: form });
+        sent = true;
+        $('#recordingStatus').textContent = responseId ? 'Vocal remplacé.' : 'Vocal envoyé au groupe.';
+    } catch (error) {
+        $('#recordingStatus').textContent = 'Envoi échoué. Vérifiez la connexion et réenregistrez.';
+        toast(error.message);
+    } finally {
+        state.voiceUploading = false;
+        resetVoiceDraft();
+        if (sent) {
+            try {
+                await refreshRoom();
+            } catch (error) {
+                toast(error.message);
+            }
+        }
+    }
+}
+
+$('#startRecording').addEventListener('click', () => startVoiceRecording());
 
 $('#stopRecording').addEventListener('click', () => {
     if (state.recordingTimeout) clearTimeout(state.recordingTimeout);
     if (state.recorder?.state === 'recording') state.recorder.stop();
 });
 
-$('#sendVoice').addEventListener('click', async () => {
-    if (!state.voiceBlob || !state.roomId) return;
-    if (state.voiceBlob.size > 2 * 1024 * 1024) {
-        toast('Ce vocal dépasse la limite de 2 Mo. Enregistrez un message plus court.');
-        return;
-    }
-    const form = new FormData();
-    form.append('room_id', String(state.roomId));
-    form.append('voice', state.voiceBlob, 'reponse.webm');
-    const button = $('#sendVoice');
-    button.disabled = true;
-    try {
-        await api('send-audio', { method: 'POST', body: form });
-        resetVoiceDraft();
-        $('#recordingStatus').textContent = 'Vocal envoyé au groupe.';
-        await refreshRoom();
-    } catch (error) {
-        toast(error.message);
-    } finally {
-        button.disabled = false;
-    }
+$('#cancelRecording').addEventListener('click', () => {
+    stopVoiceCapture(true);
+    $('#recordingStatus').textContent = 'Enregistrement annulé.';
 });
 
 async function refreshInvitations() {
@@ -447,12 +528,95 @@ async function respondToInvite(id, decision) {
     }
 }
 
+function editTextResponse(item, response) {
+    state.editingResponseId = Number(response.id);
+    item.querySelector('p')?.remove();
+    item.querySelector('.response-edit-actions')?.remove();
+    const form = document.createElement('form');
+    form.className = 'response-edit-form';
+    const textarea = document.createElement('textarea');
+    textarea.maxLength = 4000;
+    textarea.required = true;
+    textarea.value = response.response_text;
+    const actions = document.createElement('div');
+    actions.className = 'response-edit-actions';
+    const save = document.createElement('button');
+    save.type = 'submit';
+    save.textContent = 'Enregistrer';
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'response-cancel-edit';
+    cancel.textContent = 'Annuler';
+    actions.append(save, cancel);
+    form.append(textarea, actions);
+    item.append(form);
+    textarea.focus();
+
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        save.disabled = true;
+        try {
+            await postJson('update-response', {
+                room_id: state.roomId,
+                response_id: response.id,
+                message: textarea.value,
+            });
+            state.editingResponseId = null;
+            state.responseSignature = null;
+            await refreshRoom();
+        } catch (error) {
+            toast(error.message);
+        } finally {
+            save.disabled = false;
+        }
+    });
+    cancel.addEventListener('click', async () => {
+        state.editingResponseId = null;
+        state.responseSignature = null;
+        try {
+            await refreshRoom();
+        } catch (error) {
+            toast(error.message);
+        }
+    });
+}
+
+async function deleteResponse(responseId) {
+    if (!window.confirm('Supprimer définitivement cette réponse ?')) return;
+    try {
+        await postJson('delete-response', { room_id: state.roomId, response_id: responseId });
+        state.responseSignature = null;
+        await refreshRoom();
+    } catch (error) {
+        toast(error.message);
+    }
+}
+
 function renderRoom(data) {
     const { room, players, responses } = data;
+    const round = Number(room.round_number);
+    const newRound = state.roomRound !== round;
+    if (newRound) {
+        state.editingResponseId = null;
+        state.responseSignature = null;
+    }
+    state.roomRound = round;
+
     $('#roomCode').textContent = room.code;
     $('#roomTitle').textContent = `${categoryLabel(room.category)} · ${room.game_type === 'truth' ? 'Vérité' : 'Action'}`;
     $('#sharedChallengeType').textContent = `${room.game_type === 'truth' ? 'VÉRITÉ' : 'ACTION'} · ${categoryLabel(room.category).toUpperCase()}`;
     $('#sharedChallengeText').textContent = room.content;
+    $('#sharedChallengeMeta').textContent = `Tour ${round} · choisissez une nouvelle carte ou changez de jeu quand vous voulez.`;
+    if (newRound || $('#roomGameForm').classList.contains('hidden')) {
+        $('#roomGameCategory').value = room.category;
+        $('#roomGameType').value = room.game_type;
+    }
+    if (newRound) {
+        const challenge = $('.shared-challenge');
+        challenge.classList.remove('challenge-reveal');
+        void challenge.offsetWidth;
+        challenge.classList.add('challenge-reveal');
+    }
     $('#playerCount').textContent = String(players.length);
     $('#responseCount').textContent = `${responses.length} réponse${responses.length === 1 ? '' : 's'}`;
 
@@ -478,8 +642,20 @@ function renderRoom(data) {
     });
 
     const feed = $('#responseFeed');
+    const signature = JSON.stringify(responses.map(response => [
+        response.id,
+        response.round_number,
+        response.response_text,
+        Number(response.has_voice),
+        response.updated_at,
+    ]));
+    const editingForm = state.editingResponseId !== null
+        && feed.querySelector(`[data-response-id="${state.editingResponseId}"] .response-edit-form`);
+    if (editingForm || signature === state.responseSignature) return;
+
     const wasNearBottom = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 60;
     feed.replaceChildren();
+    state.responseSignature = signature;
     if (responses.length === 0) {
         const empty = document.createElement('p');
         empty.className = 'empty-inbox';
@@ -489,27 +665,58 @@ function renderRoom(data) {
     }
 
     responses.forEach(response => {
+        const ownResponse = Number(response.user_id) === Number(state.user.id);
+        const hasVoice = Number(response.has_voice) === 1;
         const item = document.createElement('article');
-        item.className = `response-message${Number(response.user_id) === Number(state.user.id) ? ' own-response' : ''}`;
+        item.className = `response-message${ownResponse ? ' own-response' : ''}`;
+        item.dataset.responseId = String(response.id);
         const heading = document.createElement('div');
         heading.className = 'response-message-heading';
         const name = document.createElement('strong');
         name.textContent = response.name;
         const time = document.createElement('time');
         time.textContent = new Date(response.created_at.replace(' ', 'T')).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-        heading.append(name, time);
+        const roundLabel = document.createElement('small');
+        roundLabel.className = 'response-round';
+        roundLabel.textContent = `Tour ${response.round_number}`;
+        heading.append(name, roundLabel, time);
         item.append(heading);
         if (response.response_text) {
             const text = document.createElement('p');
             text.textContent = response.response_text;
             item.append(text);
         }
-        if (Number(response.has_voice) === 1) {
+        if (hasVoice) {
             const audio = document.createElement('audio');
             audio.controls = true;
             audio.preload = 'none';
             audio.src = `voice.php?id=${encodeURIComponent(response.id)}`;
             item.append(audio);
+        }
+        if (ownResponse) {
+            const actions = document.createElement('div');
+            actions.className = 'response-edit-actions';
+            if (response.response_text) {
+                const edit = document.createElement('button');
+                edit.type = 'button';
+                edit.textContent = 'Modifier';
+                edit.addEventListener('click', () => editTextResponse(item, response));
+                actions.append(edit);
+            }
+            if (hasVoice) {
+                const replace = document.createElement('button');
+                replace.type = 'button';
+                replace.textContent = 'Remplacer le vocal';
+                replace.addEventListener('click', () => startVoiceRecording(response.id));
+                actions.append(replace);
+            }
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'response-delete';
+            remove.textContent = 'Supprimer';
+            remove.addEventListener('click', () => deleteResponse(response.id));
+            actions.append(remove);
+            item.append(actions);
         }
         feed.append(item);
     });
@@ -528,6 +735,11 @@ async function refreshRoom() {
 }
 
 async function openRoom(roomId) {
+    if (state.roomId !== Number(roomId)) {
+        state.roomRound = null;
+        state.responseSignature = null;
+        state.editingResponseId = null;
+    }
     state.roomId = Number(roomId);
     $('#gamePicker').classList.add('hidden');
     $('#roomView').classList.remove('hidden');

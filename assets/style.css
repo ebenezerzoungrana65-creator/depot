@@ -69,6 +69,11 @@ button { cursor: pointer; }
 .invitation-bell span { display: inline-grid; place-items: center; min-width: 19px; height: 19px; margin-left: 4px; border-radius: 50%; color: white; background: #d6cdd3; font-size: 11px; font-weight: 700; }
 .invitation-bell.has-invitations span { background: var(--rose); animation: invite-pulse 1.5s infinite; }
 @keyframes invite-pulse { 50% { box-shadow: 0 0 0 5px rgba(232,93,137,.16); } }
+@keyframes cardReveal { from { opacity: .35; transform: rotateY(65deg) scale(.92); } to { opacity: 1; transform: rotateY(0) scale(1); } }
+@keyframes challengeReveal { from { opacity: .55; transform: translateY(12px) scale(.98); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@media (prefers-reduced-motion: reduce) {
+    .play-card.card-reveal, .shared-challenge.challenge-reveal { animation-duration: .01ms; }
+}
 .dashboard-page { max-width: 1180px; margin: auto; padding: 32px 48px 60px; }
 .home-columns { display: grid; grid-template-columns: minmax(0, 1fr) 292px; align-items: start; gap: 22px; }
 .home-primary { min-width: 0; }
@@ -140,6 +145,7 @@ button { cursor: pointer; }
 .card-stage { min-height: 560px; display: grid; place-items: center; perspective: 1200px; }
 .play-card { width: min(480px, 80%); min-height: 420px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 28px; padding: 50px; color: white; text-align: center; background: linear-gradient(145deg, #6f3d76, #d0648b); box-shadow: 0 30px 60px rgba(99,54,92,.22); transition: .28s; }
 .play-card.drawing { transform: rotateY(12deg) scale(.96); }
+.play-card.card-reveal { animation: cardReveal .55s ease both; }
 .play-card > span { text-transform: uppercase; letter-spacing: 3px; font-size: 11px; }
 .play-card h2 { max-width: 360px; font-family: "Playfair Display", serif; font-size: 34px; line-height: 1.25; }
 .card-actions { display: flex; gap: 10px; margin-top: 30px; }
@@ -163,9 +169,19 @@ button { cursor: pointer; }
 .room-layout { display: grid; grid-template-columns: minmax(0, 1fr) 260px; gap: 18px; align-items: start; }
 .room-main, .room-sidebar { display: grid; gap: 16px; min-width: 0; }
 .shared-challenge { min-height: 210px; display: grid; align-content: center; justify-items: center; padding: 30px; border-radius: 20px; color: white; text-align: center; background: linear-gradient(135deg, #62386e, #c55d83); }
+.shared-challenge.challenge-reveal { animation: challengeReveal .55s cubic-bezier(.2,.8,.2,1) both; }
 .shared-challenge > span { font-size: 10px; font-weight: 700; letter-spacing: 2.4px; opacity: .8; }
 .shared-challenge h2 { max-width: 650px; margin: 13px 0; font-family: "Playfair Display", serif; font-size: clamp(24px, 3vw, 36px); }
 .shared-challenge p { margin: 0; color: rgba(255,255,255,.78); font-size: 12px; }
+.room-game-controls { display: flex; flex-wrap: wrap; gap: 9px; }
+.room-game-controls .primary-button, .room-game-controls .secondary-button, .room-game-form button { min-height: 42px; border: 0; border-radius: 11px; padding: 0 15px; font-size: 12px; font-weight: 700; }
+.room-game-controls .primary-button, .room-game-form button[type="submit"] { color: white; background: #a94d76; }
+.room-game-controls .secondary-button { color: #85415f; background: #f7e9ef; }
+.room-game-controls button:disabled, .room-game-form button:disabled { opacity: .6; cursor: wait; }
+.room-game-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fffafd; }
+.room-game-form label { display: grid; gap: 5px; color: var(--muted); font-size: 10px; font-weight: 700; }
+.room-game-form select { min-width: 145px; height: 39px; border: 1px solid var(--line); border-radius: 9px; padding: 0 10px; color: var(--ink); background: white; font: inherit; font-size: 12px; }
+.room-game-form .room-game-cancel { color: #76455b; background: #f2eaf0; }
 .response-panel, .room-side-card { padding: 20px; border: 1px solid var(--line); border-radius: 18px; background: white; }
 .response-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .response-heading h3, .room-side-card h3 { margin: 0 0 12px; font-family: "Playfair Display", serif; font-size: 21px; }
@@ -176,9 +192,17 @@ button { cursor: pointer; }
 .response-message.own-response { justify-self: end; border-color: #f0d7e1; border-radius: 14px 14px 4px 14px; background: #fff4f8; }
 .response-message-heading { display: flex; align-items: center; gap: 10px; }
 .response-message-heading strong { color: #99466a; font-size: 11px; }
+.response-message-heading .response-round { color: #9c7184; font-size: 9px; }
 .response-message-heading time { color: #a59ba5; font-size: 9px; }
 .response-message p { margin: 7px 0 0; color: #453b49; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 .response-message audio { display: block; width: min(300px, 100%); height: 38px; margin-top: 8px; }
+.response-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.response-edit-actions button { min-height: 28px; border: 1px solid #ead8e0; border-radius: 8px; padding: 0 9px; color: #82415f; background: white; font-size: 10px; font-weight: 700; }
+.response-edit-actions .response-delete { color: #a13e4e; }
+.response-edit-form { display: grid; gap: 7px; margin-top: 8px; }
+.response-edit-form textarea { min-width: min(280px, 70vw); min-height: 70px; border: 1px solid #e7cbd7; border-radius: 9px; padding: 9px; font: inherit; font-size: 12px; }
+.response-edit-form .response-edit-actions { margin-top: 0; }
+.response-edit-form button:disabled { opacity: .6; cursor: wait; }
 .text-response-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
 .text-response-form textarea { min-height: 54px; resize: vertical; border: 1px solid var(--line); border-radius: 12px; padding: 13px; outline: none; font: inherit; font-size: 13px; }
 .text-response-form textarea:focus, .room-invite-form input:focus { border-color: #dda1b5; box-shadow: 0 0 0 3px #fbeaf0; }
@@ -191,8 +215,7 @@ button { cursor: pointer; }
 .voice-controls { display: flex; flex-wrap: wrap; gap: 7px; }
 .voice-controls button { min-height: 36px; border: 0; border-radius: 10px; padding: 0 12px; color: white; background: #a94d76; font-size: 11px; font-weight: 700; }
 .voice-controls .stop-record-button { background: #58365f; }
-.voice-controls .send-voice-button { background: #528e7e; }
-.voice-preview { width: 100%; height: 34px; }
+.voice-controls .cancel-record-button { color: #78445d; background: #f2e6ec; }
 .room-side-card { display: grid; gap: 10px; }
 .room-side-card .eyebrow { margin: 0; color: var(--rose); font-size: 9px; letter-spacing: 1.5px; }
 .room-side-card h3 { margin: 0; }
